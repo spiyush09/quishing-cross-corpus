@@ -1,0 +1,297 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Do Image-Based Quishing Detectors Learn Phishing or Dataset Artifacts? A Cross-Corpus Evaluation on Real URL Data}
+
+\author{\IEEEauthorblockN{Piyush Kumar}
+\IEEEauthorblockA{\textit{PIET-MCA} \\
+\textit{Parul University}\\
+Vadodara, Gujarat, India \\
+singhpiyush81400@gmail.com}
+\and
+\IEEEauthorblockN{Mohammad Altaf}
+\IEEEauthorblockA{\textit{PIET-MCA} \\
+\textit{Parul University}\\
+Vadodara, Gujarat, India \\
+{[email]}}}
+
+\maketitle
+
+\begin{abstract}
+QR-code phishing (quishing) detectors that classify the QR image directly, without decoding it, report ROC-AUC values above 0.91. These results are obtained by testing on a held-out split of the same dataset used for training. We test whether they hold under distribution shift. From three public URL corpora (PhiUSIIL, the Sahingoz et al.\ corpus, and ISCX-URL2016 benign URLs paired with Phishing.Database phishing URLs) we build three balanced QR datasets of 6,000 codes each and train a convolutional neural network (CNN) and a random forest (RF) on the images. Within a corpus the models reach a mean ROC-AUC of 0.893 (CNN) and 0.916 (RF). Tested on a different corpus they fall to 0.455 and 0.446, below chance, and their cross-corpus ROC-AUC follows that of a one-feature URL-length classifier closely (Pearson $r=0.97$ for both models over six train--test pairs). Two simple cues explain most of the within-corpus performance: payload length, which sets the QR version and module density, and the URL prefix, which QR encoding places in a fixed region of the symbol. Matching URL lengths between classes lowers CNN ROC-AUC from 0.955 to 0.622 on one corpus, while a classifier that sees only the first 12 characters of each URL performs comparably to or better than the image models on every corpus. Re-rendering the same URLs with different QR settings, a 0.5-pixel blur, or a 2$^\circ$ rotation also degrades accuracy sharply. On the published dataset of Trad and Chehab, phishing URLs are twice as long as benign ones, URL length alone gives a ROC-AUC of 0.791, and length matching lowers RF ROC-AUC from 0.892 to 0.763. We conclude that current image-based quishing benchmarks mainly measure how each URL corpus was collected, and we propose an evaluation protocol to detect this.
+\end{abstract}
+
+\begin{IEEEkeywords}
+quishing, QR code phishing, phishing detection, cross-dataset evaluation, shortcut learning, dataset bias, distribution shift
+\end{IEEEkeywords}
+
+\section{Introduction}
+QR codes are a routine way to open web pages, make payments, and sign in. Attackers exploit this by placing a phishing URL inside a QR code, an attack known as \emph{quishing}. Because the URL is hidden in an image, text-based filters do not inspect it, and the user cannot read it before scanning.
+
+One proposed defence classifies the QR image itself, without decoding the payload or visiting the link. Trad and Chehab \cite{trad2025} introduced this approach and reported an AUC of 0.9133 with XGBoost on raw pixels. Later work reported an AUC of 0.9313 with a residual CNN \cite{do2026}, a macro F1 score of 0.8828 for a CNN on about one million codes \cite{nejati2026}, and up to 83.18\% accuracy from structural features \cite{akram2025}.
+
+All of these results come from testing on a held-out part of the dataset used for training. Every such dataset is created the same way: a list of benign and phishing URLs is taken from a URL corpus and each URL is rendered as a QR code. A QR image is therefore a deterministic function of two things, the URL and the rendering settings. A detector can only learn what these two carry, and any difference in how the corpus collected its benign and phishing URLs is passed directly into the images. Arp et al.\ \cite{arp2022} identify such sampling bias and spurious correlations as common pitfalls of machine learning in security, and dataset bias of this kind is well documented in computer vision \cite{torralba2011,geirhos2020}.
+
+This paper asks whether image-based quishing detectors generalize, and if not, what they learn instead. We study three research questions:
+\begin{itemize}
+\item \textbf{RQ1:} Does a detector trained on QR codes from one URL corpus keep its performance on codes from another corpus?
+\item \textbf{RQ2:} How much of the within-corpus performance is explained by simple payload properties, namely URL length and URL prefix?
+\item \textbf{RQ3:} Does performance survive changes in QR rendering settings and in image quality?
+\end{itemize}
+
+Our contributions are:
+\begin{itemize}
+\item to our knowledge, the first cross-corpus evaluation of image-based quishing detection, using three public URL corpora with cross-corpus duplicates removed and the published dataset of Trad and Chehab \cite{trad2025};
+\item a shortcut analysis combining one-feature baselines, a length-matched control, and pixel-importance maps, which identifies URL length and URL prefix as the main learned cues;
+\item a rendering-shift and perturbation analysis;
+\item an evaluation protocol for future quishing datasets, with code and URL lists released for reproduction.
+\end{itemize}
+
+\section{Background and Related Work}
+\subsection{Relevant QR Code Properties}
+A QR code's \emph{version} (1--40) sets its size, from $21\times21$ to $177\times177$ modules. The encoder chooses the smallest version whose capacity fits the payload at the selected error-correction level (L, M, Q, or H) \cite{iso18004}. Longer URLs therefore produce higher versions with more, smaller modules once the image is resized to a fixed resolution. Data codewords are placed starting at the lower-right corner of the symbol and proceed in two-module-wide columns \cite{iso18004}. The first characters of the payload, such as \texttt{https://www.}, are therefore always written in the same region for a given version, after masking with one of eight mask patterns.
+
+\subsection{Image-Based Quishing Detection}
+Trad and Chehab \cite{trad2025} generated 9,987 QR codes from the PhishStorm URL dataset and reported that structural features of the QR code correlate strongly with phishing risk. All codes in their released data are $69\times69$ pixels, which corresponds to version 13 at one pixel per module with no border; we confirmed this by inspecting the images, which begin with a finder pattern at the first pixel. This agrees with Do et al.\ \cite{do2026}, who used the same data, but not with Akram et al.\ \cite{akram2025}, who describe it as having a border of 1. Do et al.\ also reported robustness to blur and compression. CIC-Trap4Phish \cite{nejati2026} provides QR codes generated from benign and malicious URL lists, and QR\"iS \cite{akram2025} classifies 24 structural features. None of these studies trains on one dataset and tests on another.
+
+\subsection{Phishing URL Corpora}
+PhiUSIIL \cite{prasad2024} contains 134,850 legitimate and 100,945 phishing URLs. Sahingoz et al.\ \cite{sahingoz2019} released about 36,400 legitimate and 37,175 phishing URLs. ISCX-URL2016 \cite{mamun2016} includes a benign URL set, and Phishing.Database \cite{phishdb} publishes continuously updated lists of active phishing links. Each corpus collected its classes from different sources and at different times, so their formats differ. We use these differences to test generalization.
+
+\subsection{Dataset Bias and Shortcut Learning}
+Torralba and Efros \cite{torralba2011} showed that classifiers trained on one image dataset lose accuracy on others. Geirhos et al.\ \cite{geirhos2020} describe shortcut learning, where a model relies on a cue that works only within its training distribution. Hendrycks and Dietterich \cite{hendrycks2019} established graded image corruptions as a robustness test, which we adapt in Section~\ref{sec:rq3}.
+
+\section{Methodology}
+\subsection{URL Corpora and Dataset Construction}
+We use three corpora: \textbf{PhiUSIIL} \cite{prasad2024}, the \textbf{Sahingoz} corpus \cite{sahingoz2019}, and \textbf{ISCX+PhDB}, which pairs ISCX-URL2016 benign URLs \cite{mamun2016} with active phishing URLs from Phishing.Database \cite{phishdb} (retrieved November 2026). In PhiUSIIL, label~1 denotes legitimate URLs, and we recoded labels so that phishing is the positive class throughout.
+
+We kept URLs that contain a scheme separator (\texttt{://}), consist of ASCII characters only, and are at most 200 characters long, and removed duplicates within each corpus. We then removed every URL that appears in more than one corpus (4,707 URLs), so that no test URL is ever seen in training under any pairing. From each corpus we sampled 3,000 benign and 3,000 phishing URLs at random, giving 18,000 URLs in total. Table~\ref{tab:corpus} summarises their properties. The corpora differ sharply: in PhiUSIIL benign URLs are short homepages that all begin with \texttt{https://www.}, while in ISCX+PhDB benign URLs are about twice as long as phishing URLs and rarely use HTTPS.
+
+\begin{table}[t]
+\caption{Properties of the sampled URLs (benign / phishing, 3,000 each per corpus). HTTPS and \texttt{www.} are percentages; version is the median QR version under rendering R1.}
+\label{tab:corpus}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+Corpus & Median length & HTTPS (\%) & \texttt{www.} (\%) & Version \\
+\midrule
+PhiUSIIL & 27 / 34 & 100 / 48 & 100 / 42 & 3 / 3 \\
+Sahingoz & 55 / 56 & 37 / 2 & 58 / 27 & 4 / 4 \\
+ISCX+PhDB & 100 / 52 & 5 / 77 & 0 / 9 & 6 / 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_lengths.pdf}
+\caption{URL length by corpus and class (boxes show quartiles, whiskers 1.5 IQR). The direction of the length difference reverses between PhiUSIIL and ISCX+PhDB.}
+\label{fig:lengths}
+\end{figure}
+
+\subsection{QR Rendering}
+Each URL was rendered with the Python \texttt{qrcode} library (version 8.2) \cite{qrcodelib} under three settings: \textbf{R1}, error-correction level M, box size 10, border 4 (the main setting); \textbf{R2}, level L, box size 1, border 0; and \textbf{R3}, level H, box size 6, border 2. The encoder chose the smallest fitting version in each case. Every image was converted to grayscale and resized to $64\times64$ pixels with bilinear interpolation. To avoid distributing scannable phishing codes, this paper reproduces no QR images.
+
+\subsection{Published Dataset}
+We also use the released dataset of Trad and Chehab \cite{trad2025} (here \textbf{Trad--Chehab}): 9,987 images of $69\times69$ pixels with labels (4,982 phishing). To compute URL baselines we decoded the images to text with the OpenCV QR detector, after adding a quiet zone and upscaling; 9,720 images (97.3\%) decoded. From these we sampled 3,000 images per class and used the released images, resized to $64\times64$. The decoded URLs have no scheme. Benign URLs have a median length of 34 characters and phishing URLs 68, and 63\% of benign against 28\% of phishing URLs begin with \texttt{www.}. To compare corpora with rendering held constant, we re-rendered our 18,000 URLs in the same format (version 13, level L, box size 1, border 0).
+
+\subsection{Models and Baselines}
+\textbf{CNN.} Three blocks of $3\times3$ convolution (16, 32, and 64 filters), batch normalisation, ReLU, and $2\times2$ max pooling, followed by dropout of 0.3 and two dense layers (64 units, 1 output). It is trained for 8 epochs with Adam (learning rate $10^{-3}$, batch size 128) and binary cross-entropy, keeping the epoch with the best validation accuracy.
+
+\textbf{RF.} A random forest with 200 trees on the 4,096 pixel values.
+
+\textbf{Reference baselines.} To measure how much information simple payload properties carry, we train logistic regression on (i) the QR version alone, (ii) the URL length alone, (iii) the first 12 characters of the URL (character 1--4-gram TF-IDF), and (iv) the full URL text (character 3--5-gram TF-IDF). Baselines (iii) and (iv) read the URL directly and are not deployable QR detectors; they serve only as reference points.
+
+\subsection{Experiments}
+Each corpus is split 70/15/15 into training, validation, and test sets, stratified by class, with a new split for each of three seeds (0, 1, 2). All reported values are means over the seeds.
+
+\textbf{E1, cross-corpus (RQ1).} Every model is trained on one corpus (rendering R1) and tested on the test split of all three corpora, giving three within-corpus and six cross-corpus results per model and seed.
+
+\textbf{E2, shortcut analysis (RQ2).} We compare the image models with the reference baselines. We then build a \emph{length-matched} version of each split: URLs are grouped into 5-character length bins, and within each bin we keep equal numbers of benign and phishing URLs. This removes length as a label cue while keeping the same URLs, and the models are retrained and tested on the matched splits. Finally, we map RF pixel importances for each corpus.
+
+\textbf{E3, rendering and image shift (RQ3).} Models trained on R1 images are tested on the same test URLs rendered with R2 and R3. They are also tested on R1 images after Gaussian blur (radius 0.5--2 pixels), additive Gaussian noise (standard deviation 0.05--0.3), rotation (2$^\circ$--15$^\circ$, white fill), or JPEG compression (quality 70--10).
+
+\textbf{E4, published dataset (RQ1, RQ2).} All four corpora, rendered in the Trad--Chehab format, are used for cross-corpus testing as in E1, and the length-matched control of E2 is applied to Trad--Chehab. Because these URLs have no scheme, the prefix baseline here uses the first 12 characters after removing any scheme.
+
+\textbf{Metrics.} Accuracy, precision, recall and F1 at a threshold of 0.5, and ROC-AUC, with phishing as the positive class. ROC-AUC below 0.5 means the model ranks benign URLs above phishing ones.
+
+\textbf{Ethics.} URLs were used only as strings. The released QR images were decoded to text offline; no URL was visited or resolved.
+
+\section{Results}
+\subsection{RQ1: Cross-Corpus Generalization}\label{sec:rq1}
+Table~\ref{tab:avg} gives averages and Fig.~\ref{fig:cross} gives every train--test pairing. Within a corpus the image models perform as earlier work reports: mean accuracy 0.849 (CNN) and 0.872 (RF), and mean ROC-AUC 0.893 and 0.916. On PhiUSIIL alone they reach 0.992 and 0.995.
+
+Across corpora both models fall below chance: mean accuracy 0.475 and 0.471, and mean ROC-AUC 0.455 and 0.446. The failures are systematic rather than random. Models trained on PhiUSIIL or Sahingoz and tested on ISCX+PhDB reach ROC-AUC between 0.194 and 0.308, meaning they rank most benign codes above most phishing codes. Models trained on PhiUSIIL label almost everything in the other corpora as phishing (recall 0.960--0.999, precision 0.490--0.508).
+
+This pattern follows the one-feature baselines. Across the six cross-corpus pairs, the CNN's ROC-AUC correlates with that of the URL-length baseline at $r=0.973$, and the RF's at $r=0.965$ (six points per correlation). The full-URL text baseline also falls from 0.996 within a corpus to 0.538 across corpora. The failure therefore comes from the corpora themselves, not from QR rendering: the property that separates the classes in one corpus does not separate them, or separates them in the opposite direction, in another.
+
+\begin{table}[t]
+\caption{Mean performance within and across corpora (three corpora, three seeds). Image models see only the QR image; reference baselines read URL properties directly.}
+\label{tab:avg}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Setting & Accuracy & F1 & ROC-AUC \\
+\midrule
+CNN (image) & Within & 0.849 & 0.851 & 0.893 \\
+ & Cross & 0.475 & 0.553 & 0.455 \\
+RF (image) & Within & 0.872 & 0.875 & 0.916 \\
+ & Cross & 0.471 & 0.546 & 0.446 \\
+\midrule
+QR version only & Within & 0.663 & 0.656 & 0.689 \\
+ & Cross & 0.444 & 0.510 & 0.375 \\
+URL length only & Within & 0.687 & 0.656 & 0.703 \\
+ & Cross & 0.439 & 0.505 & 0.370 \\
+URL prefix only & Within & -- & -- & 0.937 \\
+ & Cross & -- & -- & 0.377 \\
+\midrule
+Full URL text & Within & 0.981 & 0.981 & 0.996 \\
+ & Cross & 0.544 & 0.571 & 0.538 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_cross.pdf}
+\caption{ROC-AUC for every train--test pairing (mean of three seeds). Blue cells are above chance, red cells below. The image models (left) share the pattern of the URL-length and URL-prefix baselines (right).}
+\label{fig:cross}
+\end{figure*}
+
+\subsection{RQ2: What the Detectors Learn}
+\textbf{Length.} In ISCX+PhDB, URL length alone gives a ROC-AUC of 0.889, close to the image models (0.955 and 0.970). Table~\ref{tab:matched} shows that length matching reduces the length baseline to chance on every corpus, and reduces CNN ROC-AUC on ISCX+PhDB from 0.955 to 0.622 and RF ROC-AUC from 0.970 to 0.861. On Sahingoz, where length carries no signal (0.505), the RF is unaffected (0.785 to 0.784). The CNN drops from 0.732 to 0.583, but with a standard deviation of 0.143 across seeds this change is not reliable.
+
+\textbf{Prefix.} On PhiUSIIL, length matching has no effect on either image model (CNN 0.992, RF 0.994). A classifier that sees only the first 12 characters of each URL reaches 0.989 on PhiUSIIL, 0.845 on Sahingoz, and 0.976 on ISCX+PhDB. This is within 0.006 of the image models on PhiUSIIL and above them on the other two corpora, and it remains at 0.840--0.990 after length matching. In PhiUSIIL every benign URL begins with \texttt{https://www.}, against 48\% HTTPS and 42\% \texttt{www.} among phishing URLs (Table~\ref{tab:corpus}).
+
+\textbf{Where the model looks.} Because data placement starts at the lower-right corner of the symbol, a model that reads the prefix should rely on that region. Fig.~\ref{fig:importance} confirms this for PhiUSIIL: 56.8\% of RF pixel importance lies in the lower-right quadrant, against 25\% expected if importance were uniform. For ISCX+PhDB, where the classes differ mainly in version, importance is spread across the symbol, and only 16.7\% lies in that quadrant.
+
+\begin{table*}[t]
+\caption{Within-corpus ROC-AUC before $\rightarrow$ after length matching (mean of three seeds). $n$ is the mean number of matched training / test URLs.}
+\label{tab:matched}
+\centering
+\setlength{\tabcolsep}{8pt}
+\begin{tabular}{lccccc}
+\toprule
+Corpus & $n$ & Length only & CNN & RF & Prefix only \\
+\midrule
+PhiUSIIL & 2547 / 555 & 0.715 $\rightarrow$ 0.502 & 0.992 $\rightarrow$ 0.992 & 0.995 $\rightarrow$ 0.994 & 0.989 $\rightarrow$ 0.990 \\
+Sahingoz & 3769 / 781 & 0.505 $\rightarrow$ 0.497 & 0.732 $\rightarrow$ 0.583 & 0.785 $\rightarrow$ 0.784 & 0.845 $\rightarrow$ 0.840 \\
+ISCX+PhDB & 1007 / 205 & 0.889 $\rightarrow$ 0.502 & 0.955 $\rightarrow$ 0.622 & 0.970 $\rightarrow$ 0.861 & 0.976 $\rightarrow$ 0.944 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_importance.pdf}
+\caption{RF pixel-importance maps (seed 0, rendering R1); brighter pixels matter more. Dotted lines divide the quadrants. On PhiUSIIL importance concentrates in the lower-right region where the URL prefix is encoded.}
+\label{fig:importance}
+\end{figure}
+
+\subsection{RQ3: Rendering and Image Shift}\label{sec:rq3}
+Table~\ref{tab:render} shows that re-rendering the same test URLs breaks the models. On PhiUSIIL and Sahingoz, accuracy falls to 0.50--0.51 under both R2 and R3, so the models assign every code to one class. On ISCX+PhDB the CNN keeps some signal under R2 (accuracy 0.75, ROC-AUC 0.88) but is inverted under R3 (ROC-AUC 0.27). These models are therefore specific to the encoder settings used to build their training data.
+
+Fig.~\ref{fig:robust} shows image perturbations. Averaged over the three corpora, a 0.5-pixel blur lowers accuracy from 0.849 to 0.699 (CNN) and from 0.872 to 0.657 (RF), and a 1-pixel blur brings the CNN to 0.511. A 2$^\circ$ rotation lowers accuracy to 0.532 (CNN) and 0.652 (RF), and 5$^\circ$ brings both to about 0.50. The CNN is less sensitive to compression and noise: at JPEG quality 70 it keeps 0.847, and at noise 0.1 it keeps 0.825, while the RF falls to 0.753 and 0.668. The CNN's ROC-AUC degrades less than its accuracy (0.825 under 1-pixel blur), indicating that perturbations mainly shift its scores relative to the fixed threshold.
+
+\begin{table}[t]
+\caption{Accuracy / ROC-AUC on the same test URLs rendered with the training setting (R1) and two other settings (mean of three seeds).}
+\label{tab:render}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Corpus & R1 (train) & R2 & R3 \\
+\midrule
+CNN & PhiUSIIL & 0.99 / 0.99 & 0.50 / 0.72 & 0.50 / 0.47 \\
+ & Sahingoz & 0.67 / 0.73 & 0.50 / 0.52 & 0.50 / 0.51 \\
+ & ISCX+PhDB & 0.89 / 0.96 & 0.75 / 0.88 & 0.43 / 0.27 \\
+\midrule
+RF & PhiUSIIL & 0.99 / 0.99 & 0.50 / 0.51 & 0.50 / 0.67 \\
+ & Sahingoz & 0.71 / 0.78 & 0.51 / 0.49 & 0.50 / 0.51 \\
+ & ISCX+PhDB & 0.92 / 0.97 & 0.44 / 0.41 & 0.60 / 0.64 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_robust.pdf}
+\caption{Accuracy under image perturbations, averaged over corpora and seeds; the first point of each line is the clean image. The dotted line marks chance.}
+\label{fig:robust}
+\end{figure}
+
+\subsection{The Published Dataset}
+Table~\ref{tab:tc} gives cross-corpus ROC-AUC with all four corpora rendered in the Trad--Chehab format. Within Trad--Chehab our models reach 0.888 (CNN) and 0.892 (RF), close to the 0.9106 originally reported for XGBoost on the full feature set \cite{trad2025}. The same cues are present: URL length alone gives 0.791, and the scheme-free prefix baseline gives 0.896. Length matching (about 1,978 training and 433 test URLs) reduces the length baseline to 0.500 and RF ROC-AUC from 0.892 to 0.763, while the prefix baseline keeps 0.848. On the matched data the CNN produced the same output for every image in all three seeds, also when trained for 25 epochs, so we do not report a CNN result for this control.
+
+Models trained on Trad--Chehab do not transfer: their ROC-AUC is 0.69--0.71 on PhiUSIIL, 0.51--0.52 on Sahingoz, and 0.14--0.16 on ISCX+PhDB. Models trained on the other corpora reach at most 0.62 on Trad--Chehab. Holding rendering fixed therefore does not restore generalization, which supports the conclusion of Section~\ref{sec:rq1} that the failure lies in the URL corpora.
+
+\begin{table}[t]
+\caption{ROC-AUC with all corpora rendered in the Trad--Chehab format (version 13, level L, no border; mean of three seeds). Within-corpus results in bold.}
+\label{tab:tc}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llcccc}
+\toprule
+ & & \multicolumn{4}{c}{Tested on} \\
+Model & Trained on & PhiUSIIL & Sahingoz & ISCX+PhDB & Trad--Chehab \\
+\midrule
+CNN & PhiUSIIL & \textbf{0.99} & 0.56 & 0.26 & 0.50 \\
+ & Sahingoz & 0.97 & \textbf{0.80} & 0.12 & 0.56 \\
+ & ISCX+PhDB & 0.16 & 0.39 & \textbf{0.99} & 0.26 \\
+ & Trad--Chehab & 0.69 & 0.52 & 0.14 & \textbf{0.89} \\
+\midrule
+RF & PhiUSIIL & \textbf{1.00} & 0.60 & 0.31 & 0.50 \\
+ & Sahingoz & 0.98 & \textbf{0.83} & 0.14 & 0.62 \\
+ & ISCX+PhDB & 0.40 & 0.45 & \textbf{0.98} & 0.22 \\
+ & Trad--Chehab & 0.71 & 0.51 & 0.16 & \textbf{0.89} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+\textbf{High within-dataset scores are not evidence of phishing detection.} The corpus with the fewest simple cues, Sahingoz, is the one on which the image models score lowest (ROC-AUC 0.732 and 0.785), and the corpus with the strongest cues, PhiUSIIL, is the one on which they score highest. This ordering is expected if the models measure length and prefix, and difficult to explain otherwise.
+
+\textbf{The problem starts in the URL corpora.} Even a classifier reading the full URL text falls to a cross-corpus ROC-AUC of 0.538. Benign and phishing URLs in each corpus were gathered from different sources, so the classes differ in format as well as in intent. Rendering URLs as QR codes passes these differences into the images, and in addition hides them from the researcher.
+
+\textbf{Implications for deployment.} A deployed detector sees codes from many sources, produced by many encoders, and captured by phone cameras. Our results suggest that current image-based models would fail on all three counts.
+
+\textbf{Recommended protocol.} We recommend that future quishing studies (1) report cross-corpus results with cross-corpus duplicates removed; (2) report version-only, length-only and prefix-only baselines alongside any image model; (3) evaluate on length-matched and prefix-matched subsets; (4) vary encoder settings between training and test data; (5) test on perturbed or photographed codes; and (6) report both thresholded metrics and ROC-AUC.
+
+\section{Threats to Validity}
+We used 6,000 URLs per corpus, sampled to at most 200 characters, and two simple image models; larger models such as ResNets may behave differently. ISCX+PhDB combines URLs collected about a decade apart, so time and source are confounded in that corpus. Our length-matched ISCX+PhDB subsets are small (about 205 test URLs), which explains the high variance there. Perturbations were simulated, and no photographed codes were tested. We studied images rendered by one library at $64\times64$ pixels and reproduced only one earlier dataset; we did not retrain the published models themselves, so our results show a weakness of the evaluation method rather than a measured failure of a specific published model. On the length-matched Trad--Chehab data the CNN failed to train, so that control rests on the RF alone. About 2.7\% of the Trad--Chehab images could not be decoded and were excluded. Finally, prefix matching was not applied as a control, so part of the remaining PhiUSIIL signal may come from cues other than the prefix.
+
+\section{Conclusion}
+Image-based quishing detectors trained on QR codes from one public URL corpus scored a mean ROC-AUC of about 0.90 on that corpus and about 0.45 on others. Their cross-corpus behaviour followed a one-feature length baseline almost exactly, and within-corpus performance was largely explained by URL length and URL prefix, which QR encoding turns into module density and a fixed pixel region. The models also failed under different encoder settings and mild blur or rotation. The published Trad--Chehab dataset shows the same pattern: its phishing URLs are twice as long as its benign ones, and controlling for length removed much of the performance of a model trained on it. Future work should build quishing datasets from codes observed in real campaigns, apply the protocol proposed above, and test detectors on photographed codes.
+
+\section*{Data and Code Availability}
+The URL lists, dataset construction code, experiment code, and all result files are available at [repository URL].
+
+\section*{Acknowledgment}
+[Acknowledge your guide and institution here.] The data collection code, experiments, analysis, figures, and text of this paper were produced with the assistance of an AI system (Claude, Anthropic) under the direction of the authors. [Confirm before submission: the authors have rerun the experiments, checked the results and references, and take full responsibility for the content.]
+
+\begin{thebibliography}{00}
+\bibitem{trad2025} F. Trad and A. Chehab, ``Detecting quishing attacks with machine learning techniques through QR code analysis,'' Springer, 2026, doi: \href{https://doi.org/10.1007/978-3-032-30805-4_14}{10.1007/978-3-032-30805-4\_14}. Preprint: arXiv:2505.03451, 2025. Dataset: \url{https://github.com/fouadtrad/Detecting-Quishing-Attacks-with-Machine-Learning-Techniques-Through-QR-Code-Analysis}
+\bibitem{do2026} P. H. Do, H. P. Le, V. H. L. Nguyen, and N. H. V. Nguyen, ``Robust quishing detection on low-resolution QR codes via feature learning and residual CNNs,'' Springer, 2026, doi: \href{https://doi.org/10.1007/978-3-032-18316-3_18}{10.1007/978-3-032-18316-3\_18}.
+\bibitem{nejati2026} F. Nejati, M. Rabbani, M. Eskandarian, M. Mirani, G. Piya, I. Opushnyev, A. A. Ghorbani, and S. Dadkhah, ``CIC-Trap4Phish: A unified multi-format dataset for phishing and quishing attachment detection,'' arXiv preprint arXiv:2602.09015, 2026.
+\bibitem{akram2025} M. W. Akram, K. Sood, and M. U. Hassan, ``QR\"iS: A preemptive novel method for quishing detection through structural features of QR,'' arXiv preprint arXiv:2510.17175, 2025.
+\bibitem{arp2022} D. Arp \textit{et al.}, ``Dos and don'ts of machine learning in computer security,'' in \textit{Proc. 31st USENIX Security Symp.}, 2022, pp. 3971--3988.
+\bibitem{torralba2011} A. Torralba and A. A. Efros, ``Unbiased look at dataset bias,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2011, pp. 1521--1528.
+\bibitem{geirhos2020} R. Geirhos \textit{et al.}, ``Shortcut learning in deep neural networks,'' \textit{Nature Mach. Intell.}, vol. 2, pp. 665--673, 2020.
+\bibitem{iso18004} \textit{Information Technology -- Automatic Identification and Data Capture Techniques -- QR Code Bar Code Symbology Specification}, ISO/IEC 18004:2015, 2015.
+\bibitem{prasad2024} A. Prasad and S. Chandra, ``PhiUSIIL: A diverse security profile empowered phishing URL detection framework based on similarity index and incremental learning,'' \textit{Comput. Secur.}, vol. 136, Art. no. 103545, 2024.
+\bibitem{sahingoz2019} O. K. Sahingoz, E. Buber, O. Demir, and B. Diri, ``Machine learning based phishing detection from URLs,'' \textit{Expert Syst. Appl.}, vol. 117, pp. 345--357, 2019.
+\bibitem{mamun2016} M. S. I. Mamun, M. A. Rathore, A. H. Lashkari, N. Stakhanova, and A. A. Ghorbani, ``Detecting malicious URLs using lexical analysis,'' in \textit{Network and System Security (NSS)}, LNCS 9955, Springer, 2016, pp. 467--482.
+\bibitem{phishdb} Phishing.Database, GitHub repository. [Online]. Available: \url{https://github.com/Phishing-Database/Phishing.Database} (accessed Nov. 20, 2026).
+\bibitem{hendrycks2019} D. Hendrycks and T. Dietterich, ``Benchmarking neural network robustness to common corruptions and perturbations,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2019.
+\bibitem{qrcodelib} \textit{qrcode: Pure Python QR code generator}, version 8.2. [Online]. Available: \url{https://pypi.org/project/qrcode/}
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,14 @@
+{
+ "r_CNN_Length only": 0.9727368759005727,
+ "r_CNN_Prefix only (first 12 chars)": 0.8767082497652954,
+ "r_CNN_Version only": 0.9701786959629062,
+ "r_RF_Length only": 0.9654808413414395,
+ "r_RF_Prefix only (first 12 chars)": 0.8271301107118618,
+ "r_RF_Version only": 0.9667811613744393,
+ "imp_BR_PHI": 0.5682782846480422,
+ "imp_TR_PHI": 0.26031162910126354,
+ "imp_BR_PDD": 0.3218778349488139,
+ "imp_TR_PDD": 0.2324074921584447,
+ "imp_BR_MIX": 0.16744220425969705,
+ "imp_TR_MIX": 0.298596547301802
+}
